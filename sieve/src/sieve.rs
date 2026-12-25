@@ -105,6 +105,7 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> for Sieve<K, V> {
         // already exists so just update the value
         if let Some(&node_id) = self.key_to_node.get(&key) {
             self.nodes[node_id].value = value;
+            self.nodes[node_id].visited = true;
             return None;
         }
 

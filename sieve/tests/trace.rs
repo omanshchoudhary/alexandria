@@ -75,3 +75,16 @@ fn inserting_an_existing_key_replaces_the_value() {
     assert_eq!(cache.get(&'A'), Some(&2));
     assert_eq!(cache.get(&'B'), Some(&3));
 }
+
+#[test]
+fn updating_a_key_counts_as_a_use() {
+    fn evicted_after_update(mut cache: impl Cache<char, usize>) -> Option<(char, usize)> {
+        cache.insert('A', 1);
+        cache.insert('B', 2);
+        cache.insert('C', 3);
+        cache.insert('A', 4);
+        cache.insert('D', 5)
+    }
+    assert_eq!(evicted_after_update(Sieve::new(3)), Some(('B', 2)));
+    assert_eq!(evicted_after_update(Lru::new(3)), Some(('B', 2)));
+}
