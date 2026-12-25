@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "SIEVE cache eviction from the NSDI 2024 paper, compared with LRU"
 repository = "https://github.com/omanshchoudhary/alexandria"
+license = "MIT"
 publish = false
 
 [dependencies]
