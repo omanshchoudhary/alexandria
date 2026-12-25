@@ -1,5 +1,6 @@
 pub mod lru;
 pub mod sieve;
+pub mod workload;
 
 pub trait Cache<K, V> {
     fn get(&mut self, key: &K) -> Option<&V>;
