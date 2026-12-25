@@ -48,7 +48,19 @@ impl<K: Hash + Eq + Clone, V> Sieve<K, V> {
     }
 
     fn evict(&mut self) -> NodeId {
-        todo!()
+        // current hand or default tail
+        let mut hand = self.hand.or(self.tail).unwrap();
+
+        // loop until we get an unvisited node, that is our eviction node
+        while self.nodes[hand].visited {
+            self.nodes[hand].visited = false;
+            hand = self.nodes[hand].prev.or(self.tail).unwrap();
+        }
+
+        self.hand = self.nodes[hand].prev;
+        self.key_to_node.remove(&self.nodes[hand].key);
+        self.unlink(hand);
+        hand
     }
 
     fn link_at_head(&mut self, id: NodeId) {
@@ -70,7 +82,7 @@ impl<K: Hash + Eq + Clone, V> Sieve<K, V> {
 
     fn unlink(&mut self, id: NodeId) {
         match self.nodes[id].prev {
-            // no prev means its the head
+            // no prev means it's the head
             None => {
                 self.head = self.nodes[id].next;
             }
@@ -79,7 +91,7 @@ impl<K: Hash + Eq + Clone, V> Sieve<K, V> {
             }
         }
         match self.nodes[id].next {
-            // no next means its the tail
+            // no next means it's the tail
             None => {
                 self.tail = self.nodes[id].prev;
             }
