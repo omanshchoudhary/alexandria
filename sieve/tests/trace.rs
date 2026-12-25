@@ -1,0 +1,70 @@
+use sieve::sieve::Sieve;
+
+fn evictions(mut cache: Sieve<char, usize>, accesses: &str) -> String {
+    let mut evicted = String::new();
+    for (i, key) in accesses.chars().enumerate() {
+        if cache.get(&key).is_none()
+            && let Some((old, _)) = cache.insert(key, i)
+        {
+            evicted.push(old);
+        }
+    }
+    evicted
+}
+
+#[test]
+fn paper_trace() {
+    assert_eq!(evictions(Sieve::new(3), "ABCADEF"), "BCD");
+}
+
+#[test]
+fn no_eviction_until_full() {
+    assert_eq!(evictions(Sieve::new(3), "ABCABC"), "");
+}
+
+#[test]
+fn unvisited_items_leave_from_the_tail() {
+    assert_eq!(evictions(Sieve::new(3), "ABCDEFG"), "ABCD");
+}
+
+#[test]
+fn all_visited_wraps_around() {
+    assert_eq!(evictions(Sieve::new(3), "ABCABCDEFG"), "ABCD");
+}
+
+#[test]
+fn evicting_the_head_empties_the_hand() {
+    assert_eq!(evictions(Sieve::new(3), "ABCABDE"), "CA");
+}
+
+#[test]
+fn capacity_one() {
+    assert_eq!(evictions(Sieve::new(1), "ABBC"), "AB");
+}
+
+#[test]
+fn get_returns_the_stored_value() {
+    let mut cache = Sieve::new(2);
+    cache.insert('A', 1);
+    assert_eq!(cache.get(&'A'), Some(&1));
+    assert_eq!(cache.get(&'B'), None);
+}
+
+#[test]
+fn evicted_key_is_gone() {
+    let mut cache = Sieve::new(1);
+    cache.insert('A', 1);
+    assert_eq!(cache.insert('B', 2), Some(('A', 1)));
+    assert_eq!(cache.get(&'A'), None);
+    assert_eq!(cache.get(&'B'), Some(&2));
+}
+
+#[test]
+fn inserting_an_existing_key_replaces_the_value() {
+    let mut cache = Sieve::new(2);
+    assert_eq!(cache.insert('A', 1), None);
+    assert_eq!(cache.insert('A', 2), None);
+    assert_eq!(cache.insert('B', 3), None);
+    assert_eq!(cache.get(&'A'), Some(&2));
+    assert_eq!(cache.get(&'B'), Some(&3));
+}
