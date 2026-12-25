@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use crate::Cache;
+
 type NodeId = usize;
 
 #[derive(Debug, Clone)]
@@ -30,48 +32,6 @@ impl<K: Hash + Eq + Clone, V> Lru<K, V> {
             head: None,
             tail: None,
         }
-    }
-
-    pub fn get(&mut self, key: &K) -> Option<&V> {
-        if let Some(&node_id) = self.key_to_node.get(key) {
-            self.move_to_head(node_id); // hit moves it to the head
-            return Some(&self.nodes[node_id].value); // reference to value
-        }
-        None
-    }
-
-    pub fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
-        // already exists so just update the value and move it to the head
-        if let Some(&node_id) = self.key_to_node.get(&key) {
-            self.nodes[node_id].value = value;
-            self.move_to_head(node_id);
-            return None;
-        }
-
-        let node = Node {
-            key: key.clone(),
-            value,
-            prev: None,
-            next: None,
-        };
-
-        let mut evicted = None;
-
-        // index where the node got added
-        let id = if self.nodes.len() == self.capacity {
-            let id = self.evict();
-            let old = std::mem::replace(&mut self.nodes[id], node);
-            evicted = Some((old.key, old.value));
-            id
-        } else {
-            self.nodes.push(node);
-            self.nodes.len() - 1
-        };
-
-        // map the key to its node id
-        self.key_to_node.insert(key, id);
-        self.link_at_head(id);
-        evicted
     }
 
     fn evict(&mut self) -> NodeId {
@@ -124,5 +84,49 @@ impl<K: Hash + Eq + Clone, V> Lru<K, V> {
                 self.nodes[next].prev = self.nodes[id].prev;
             }
         }
+    }
+}
+
+impl<K: Hash + Eq + Clone, V> Cache<K, V> for Lru<K, V> {
+    fn get(&mut self, key: &K) -> Option<&V> {
+        if let Some(&node_id) = self.key_to_node.get(key) {
+            self.move_to_head(node_id); // hit moves it to the head
+            return Some(&self.nodes[node_id].value); // reference to value
+        }
+        None
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
+        // already exists so just update the value and move it to the head
+        if let Some(&node_id) = self.key_to_node.get(&key) {
+            self.nodes[node_id].value = value;
+            self.move_to_head(node_id);
+            return None;
+        }
+
+        let node = Node {
+            key: key.clone(),
+            value,
+            prev: None,
+            next: None,
+        };
+
+        let mut evicted = None;
+
+        // index where the node got added
+        let id = if self.nodes.len() == self.capacity {
+            let id = self.evict();
+            let old = std::mem::replace(&mut self.nodes[id], node);
+            evicted = Some((old.key, old.value));
+            id
+        } else {
+            self.nodes.push(node);
+            self.nodes.len() - 1
+        };
+
+        // map the key to its node id
+        self.key_to_node.insert(key, id);
+        self.link_at_head(id);
+        evicted
     }
 }

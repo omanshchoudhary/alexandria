@@ -1,6 +1,8 @@
+use sieve::Cache;
+use sieve::lru::Lru;
 use sieve::sieve::Sieve;
 
-fn evictions(mut cache: Sieve<char, usize>, accesses: &str) -> String {
+fn evictions(mut cache: impl Cache<char, usize>, accesses: &str) -> String {
     let mut evicted = String::new();
     for (i, key) in accesses.chars().enumerate() {
         if cache.get(&key).is_none()
@@ -15,6 +17,11 @@ fn evictions(mut cache: Sieve<char, usize>, accesses: &str) -> String {
 #[test]
 fn paper_trace() {
     assert_eq!(evictions(Sieve::new(3), "ABCADEF"), "BCD");
+}
+
+#[test]
+fn lru_evicts_a_on_the_same_trace() {
+    assert_eq!(evictions(Lru::new(3), "ABCADEF"), "BCA");
 }
 
 #[test]
