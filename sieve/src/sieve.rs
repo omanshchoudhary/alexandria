@@ -102,7 +102,7 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> for Sieve<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
-        // already exists so just update the value
+        // already exists so update the value and mark it visited
         if let Some(&node_id) = self.key_to_node.get(&key) {
             self.nodes[node_id].value = value;
             self.nodes[node_id].visited = true;
