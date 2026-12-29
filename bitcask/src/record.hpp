@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 
-// crc, timestamp, key size and value size
+// crc 4 + timestamp 8 + key size 4 + value size 4 bytes
 const size_t HEADER_SIZE = 20;
 
 struct Record {

@@ -32,7 +32,8 @@ private:
     std::string hint_path(uint32_t file_id);
     std::vector<uint32_t> file_ids();
     void fill_keydir();
-    std::string read_file(uint32_t file_id);
+    std::string read_file(const std::string& path);
+    void read_hint(uint32_t file_id);
     void start_next_file();
     void write_record(const Record& record);
     void save_record(const Record& record);

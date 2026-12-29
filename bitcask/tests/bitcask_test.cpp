@@ -312,6 +312,53 @@ void test_hint_files() {
     check("hint: deleted together with its data file", all_have_data);
 }
 
+void test_reading_hints() {
+    const std::string DATA = STORE + "/2.data";
+    const std::string HINT = STORE + "/2.hint";
+    fs::remove_all(STORE);
+
+    {
+        Bitcask db(STORE);
+        db.put("A", "1");
+        db.put("B", "2");
+        db.put("A", "3");
+        db.put("empty", "");
+        db.del("B");
+        db.merge();
+        db.put("C", "4");
+    }
+
+    {
+        Bitcask db(STORE);
+        check("hint, reopen: right values", db.get("A") == "3" && db.get("empty") == "" && db.get("C") == "4" && !db.get("B"));
+    }
+
+    // damage the first byte, reading the data file would throw an error
+    std::string data = read_whole_file(DATA);
+    std::ofstream(DATA, std::ios::binary) << char(data[0] ^ 1) << data.substr(1);
+
+    bool opened = true;
+    try {
+        Bitcask db(STORE);
+        opened = db.get("A") == "3";
+    } catch (const std::runtime_error&) {
+        opened = false;
+    }
+    check("hint, reopen: reads the hint and not the data file", opened);
+    std::ofstream(DATA, std::ios::binary) << data;
+
+    // the merge crashed before it was done, so the merged file is the last one
+    for (const auto& entry : fs::directory_iterator(STORE)) {
+        if (entry.path().stem() != "2") {
+            fs::remove(entry.path());
+        }
+    }
+    fs::resize_file(HINT, 10);
+
+    Bitcask db(STORE);
+    check("hint, reopen: not used for the last file", db.get("A") == "3" && db.get("empty") == "");
+}
+
 // a crash leaves the old files and a part of the merged file, or only some of the old files deleted
 void test_merge_crash() {
     const std::string BEFORE = STORE + "_before";
@@ -409,6 +456,7 @@ int main() {
     test_merge();
     test_merge_many_files();
     test_hint_files();
+    test_reading_hints();
     test_merge_crash();
     test_merge_keeps_unreadable_file();
 

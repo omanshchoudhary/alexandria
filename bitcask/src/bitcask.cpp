@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <stdexcept>
 
+// timestamp 8 + key size 4 + value size 4 + value position 8 bytes
+const size_t HINT_HEADER_SIZE = 24;
+
 Bitcask::Bitcask(const std::string& dir, size_t max_file_size) : dir(dir), max_file_size(max_file_size) {
     // makes the folder if it is not there, a path without / at the start
     // is made inside the folder you run the program from
@@ -46,8 +49,7 @@ std::vector<uint32_t> Bitcask::file_ids() {
 }
 
 // the whole file in one string
-std::string Bitcask::read_file(uint32_t file_id) {
-    std::string path = file_path(file_id);
+std::string Bitcask::read_file(const std::string& path) {
     std::string file_bytes(std::filesystem::file_size(path), '\0');
 
     std::ifstream file;
@@ -59,12 +61,49 @@ std::string Bitcask::read_file(uint32_t file_id) {
     return file_bytes;
 }
 
+// fills the keydir from a hint file, the positions are already in it
+void Bitcask::read_hint(uint32_t file_id) {
+    std::string hint_bytes = read_file(hint_path(file_id));
+    size_t pos = 0;
+
+    while (hint_bytes.size() - pos >= HINT_HEADER_SIZE) {
+        Location location;
+        location.file_id = file_id;
+        location.timestamp = read_u64(hint_bytes, pos);
+        uint32_t key_size = read_u32(hint_bytes, pos + 8);
+        location.value_size = read_u32(hint_bytes, pos + 12);
+        location.value_pos = read_u64(hint_bytes, pos + 16);
+
+        pos += HINT_HEADER_SIZE;
+
+        // a crash cut the last entry short, the old files still have its key
+        if (hint_bytes.size() - pos < key_size) {
+            break;
+        }
+
+        std::string key = hint_bytes.substr(pos, key_size);
+        keydir[key] = location;
+
+        pos += key_size;
+    }
+}
+
 // goes through every record in every file, oldest first, and redoes it in the keydir
 void Bitcask::fill_keydir() {
     std::vector<uint32_t> ids = file_ids();
 
     for (uint32_t file_id : ids) {
-        std::string file_bytes = read_file(file_id);
+        // old files are never written again, so new records go in the next one
+        active_id = file_id + 1;
+
+        // if a merged file is the last one, the merge did not finish and its hint
+        // may miss some keys, so read the data file instead
+        if (file_id != ids.back() && std::filesystem::exists(hint_path(file_id))) {
+            read_hint(file_id);
+            continue;
+        }
+
+        std::string file_bytes = read_file(file_path(file_id));
         size_t pos = 0;
 
         while (pos < file_bytes.size()) {
@@ -100,9 +139,6 @@ void Bitcask::fill_keydir() {
                 keydir.erase(record.key);
             }
         }
-
-        // old files are never written again, so new records go in the next one
-        active_id = file_id + 1;
     }
 }
 
@@ -222,7 +258,7 @@ void Bitcask::merge() {
     uint32_t hint_id = 0;
 
     for (uint32_t file_id : old_files) {
-        std::string file_bytes = read_file(file_id);
+        std::string file_bytes = read_file(file_path(file_id));
         size_t pos = 0;
 
         while (pos < file_bytes.size()) {
