@@ -185,6 +185,150 @@ void test_missing_files() {
     check("new writes go after the last file", fs::file_size(STORE + "/14.data") > 0 && !fs::exists(FIRST_FILE));
 }
 
+// size of all the files in the store together
+size_t store_size() {
+    size_t size = 0;
+    for (const auto& entry : fs::directory_iterator(STORE)) {
+        size += entry.file_size();
+    }
+    return size;
+}
+
+void test_merge() {
+    fs::remove_all(STORE);
+
+    {
+        Bitcask db(STORE);
+        db.put("A", "1");
+        db.put("B", "2");
+        db.put("A", "3");
+        db.del("B");
+        db.merge();
+
+        // one record with a 1 byte key and a 1 byte value
+        check("merge: only A=3 is left on disk", store_size() == HEADER_SIZE + 2);
+        check("merge: get still works", db.get("A") == "3" && !db.get("B"));
+
+        db.put("A", "4");
+    }
+
+    {
+        Bitcask db(STORE);
+        check("merge, reopen: write after the merge wins", db.get("A") == "4");
+        check("merge, reopen: deleted key is still gone", !db.get("B"));
+        db.merge();
+    }
+
+    Bitcask db(STORE);
+    check("merge twice: value is still there", db.get("A") == "4" && store_size() == HEADER_SIZE + 2);
+}
+
+void test_merge_many_files() {
+    fs::remove_all(STORE);
+    Bitcask db(STORE, 100);
+
+    for (int i = 0; i < 200; i++) {
+        db.put("k" + std::to_string(i % 20), std::to_string(i));
+    }
+    for (int i = 0; i < 5; i++) {
+        db.del("k" + std::to_string(i));
+    }
+    db.merge();
+
+    bool all_right = true;
+    for (int i = 0; i < 20; i++) {
+        auto value = db.get("k" + std::to_string(i));
+        all_right = all_right && (i < 5 ? !value : value == std::to_string(180 + i));
+    }
+    check("merge: right values when it needs more than one file", all_right);
+
+    bool under_limit = true;
+    for (const auto& entry : fs::directory_iterator(STORE)) {
+        under_limit = under_limit && entry.file_size() <= 100;
+    }
+    check("merge: merged files follow the size limit", under_limit);
+}
+
+// a crash leaves the old files and a part of the merged file, or only some of the old files deleted
+void test_merge_crash() {
+    const std::string BEFORE = STORE + "_before";
+    const std::string MERGED = STORE + "_merged";
+    fs::remove_all(STORE);
+    fs::remove_all(BEFORE);
+    fs::remove_all(MERGED);
+
+    {
+        // limit of 1 byte, so 1.data to 5.data have one record each
+        Bitcask db(STORE, 1);
+        db.put("A", "1");
+        db.put("B", "2");
+        db.put("A", "3");
+        db.del("B");
+        db.put("C", "4");
+    }
+
+    fs::copy(STORE, BEFORE);
+    {
+        Bitcask db(STORE);
+        db.merge();
+    }
+    fs::copy(STORE, MERGED);
+
+    // opening made 6.data, so the merged file is 7.data
+    const std::string MERGED_FILE = STORE + "/7.data";
+    size_t merged_size = fs::file_size(MERGED_FILE);
+
+    auto all_right = [] {
+        Bitcask db(STORE);
+        return db.get("A") == "3" && !db.get("B") && db.get("C") == "4";
+    };
+
+    bool right_while_copying = true;
+    for (size_t size = 0; size <= merged_size; size++) {
+        fs::remove_all(STORE);
+        fs::copy(BEFORE, STORE);
+        fs::copy(MERGED + "/7.data", MERGED_FILE);
+        fs::resize_file(MERGED_FILE, size);
+        right_while_copying = right_while_copying && all_right();
+    }
+    check("merge: crash while copying loses nothing", right_while_copying);
+
+    bool right_while_deleting = true;
+    for (int deleted = 0; deleted <= 5; deleted++) {
+        fs::remove_all(STORE);
+        fs::copy(BEFORE, STORE);
+        fs::copy(MERGED + "/7.data", MERGED_FILE);
+        for (int i = 1; i <= deleted; i++) {
+            fs::remove(STORE + "/" + std::to_string(i) + ".data");
+        }
+        right_while_deleting = right_while_deleting && all_right();
+    }
+    check("merge: crash while deleting loses nothing", right_while_deleting);
+
+    fs::remove_all(BEFORE);
+    fs::remove_all(MERGED);
+}
+
+void test_merge_keeps_unreadable_file() {
+    fs::remove_all(STORE);
+
+    {
+        Bitcask db(STORE);
+        db.put("A", "1");
+        db.put("B", "2");
+    }
+
+    // last byte of A's key size, the record now looks longer than the file
+    std::fstream file(FIRST_FILE, std::ios::binary | std::ios::in | std::ios::out);
+    file.seekp(15);
+    file.put('\x80');
+    file.close();
+
+    Bitcask db(STORE);
+    db.merge();
+    check("merge: file it could not read is not deleted", fs::exists(FIRST_FILE));
+}
+
 int main() {
     test_record();
     test_put_get_del();
@@ -194,6 +338,10 @@ int main() {
     test_file_rotation();
     test_big_first_record();
     test_missing_files();
+    test_merge();
+    test_merge_many_files();
+    test_merge_crash();
+    test_merge_keeps_unreadable_file();
 
     fs::remove_all(STORE);
 

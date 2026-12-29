@@ -40,23 +40,31 @@ std::vector<uint32_t> Bitcask::file_ids() {
     return ids;
 }
 
+// the whole file in one string
+std::string Bitcask::read_file(uint32_t file_id) {
+    std::string path = file_path(file_id);
+    std::string file_bytes(std::filesystem::file_size(path), '\0');
+
+    std::ifstream file;
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+
+    file.open(path, std::ios::binary);
+    file.read(file_bytes.data(), file_bytes.size());
+
+    return file_bytes;
+}
+
 // goes through every record in every file, oldest first, and redoes it in the keydir
 void Bitcask::fill_keydir() {
     for (uint32_t file_id : file_ids()) {
-        std::string path = file_path(file_id);
-
-        // read the whole file
-        std::string file_bytes(std::filesystem::file_size(path), '\0');
-        std::ifstream file(path, std::ios::binary);
-        file.read(file_bytes.data(), file_bytes.size());
-
+        std::string file_bytes = read_file(file_id);
         size_t pos = 0;
 
         while (pos < file_bytes.size()) {
             auto result = bytes_into_record(file_bytes, pos);
 
             if (!result && result.error() == ReadError::Corrupt) {
-                throw std::runtime_error(path + " has a damaged record");
+                throw std::runtime_error(file_path(file_id) + " has a damaged record");
             }
 
             // a crash cut the last record short, so ignore it
@@ -86,6 +94,13 @@ void Bitcask::fill_keydir() {
     }
 }
 
+// closes the active file and opens the one after it
+void Bitcask::start_next_file() {
+    active.close();
+    active_id++;
+    active.open(file_path(active_id), std::ios::binary | std::ios::app);
+}
+
 // adds the record to the end of the active file
 void Bitcask::write_record(const Record& record) {
     std::string bytes = record_into_bytes(record);
@@ -94,15 +109,29 @@ void Bitcask::write_record(const Record& record) {
     // no space left for this record, so close this file and start the next one
     // an empty file takes any record, even one bigger than the limit
     if (file_size > 0 && file_size + bytes.size() > max_file_size) {
-        active.close();
-        active_id++;
-        active.open(file_path(active_id), std::ios::binary | std::ios::app);
+        start_next_file();
     }
 
     active.write(bytes.data(), bytes.size());
 
     // without this get can't see the new value yet
     active.flush();
+}
+
+// writes a record that has a value and points the keydir at it
+void Bitcask::save_record(const Record& record) {
+    write_record(record);
+
+    // update the keydir
+    Location location;
+    location.file_id = active_id;
+    location.value_size = record.value->size();
+    location.timestamp = record.timestamp;
+
+    // value is the last thing in the record, so go back from the end by its size
+    location.value_pos = static_cast<uint64_t>(active.tellp()) - record.value->size();
+
+    keydir[record.key] = location;
 }
 
 void Bitcask::put(const std::string& key, const std::string& value) {
@@ -112,18 +141,7 @@ void Bitcask::put(const std::string& key, const std::string& value) {
     record.value = value;
     record.timestamp = std::chrono::system_clock::now().time_since_epoch().count();
 
-    write_record(record);
-
-    // update the keydir
-    Location location;
-    location.file_id = active_id;
-    location.value_size = value.size();
-    location.timestamp = record.timestamp;
-
-    // value is the last thing in the record, so go back from the end by its size
-    location.value_pos = static_cast<uint64_t>(active.tellp()) - value.size();
-
-    keydir[key] = location;
+    save_record(record);
 }
 
 std::optional<std::string> Bitcask::get(const std::string& key) {
@@ -162,4 +180,58 @@ void Bitcask::del(const std::string& key) {
     write_record(record);
 
     keydir.erase(key);
+}
+
+// copies the records that still matter into new files, then deletes the old files
+void Bitcask::merge() {
+    std::vector<uint32_t> old_files = file_ids();
+    std::vector<uint32_t> can_delete;
+    bool all_readable = true;
+
+    // closes the active file, merged records go in the next one
+    start_next_file();
+
+    for (uint32_t file_id : old_files) {
+        std::string file_bytes = read_file(file_id);
+        size_t pos = 0;
+
+        while (pos < file_bytes.size()) {
+            auto result = bytes_into_record(file_bytes, pos);
+
+            if (!result && result.error() == ReadError::Corrupt) {
+                throw std::runtime_error(file_path(file_id) + " has a damaged record");
+            }
+
+            // could not read the rest of this file
+            if (!result) {
+                all_readable = false;
+                break;
+            }
+
+            Record record = *result;
+            uint64_t value_pos = pos + HEADER_SIZE + record.key.size();
+
+            // copy it only if the keydir points exactly at this record
+            auto it = keydir.find(record.key);
+            if (it != keydir.end() && it->second.file_id == file_id && it->second.value_pos == value_pos) {
+                save_record(record);
+            }
+
+            pos = value_pos + (record.value ? record.value->size() : 0);
+        }
+
+        // keep a file we could not fully read, and the ones after it,
+        // they may have the tombstone for a key in it
+        if (all_readable) {
+            can_delete.push_back(file_id);
+        }
+    }
+
+    // merged files are done, normal writes go in a new one
+    start_next_file();
+
+    // oldest first, so a tombstone is never deleted before the value it deletes
+    for (uint32_t file_id : can_delete) {
+        std::filesystem::remove(file_path(file_id));
+    }
 }

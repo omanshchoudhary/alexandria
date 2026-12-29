@@ -25,12 +25,16 @@ public:
     void put(const std::string& key, const std::string& value);
     std::optional<std::string> get(const std::string& key);
     void del(const std::string& key);
+    void merge();
 
 private:
     std::string file_path(uint32_t file_id);
     std::vector<uint32_t> file_ids();
     void fill_keydir();
+    std::string read_file(uint32_t file_id);
+    void start_next_file();
     void write_record(const Record& record);
+    void save_record(const Record& record);
 
     // path of the folder with the data files
     std::string dir;
