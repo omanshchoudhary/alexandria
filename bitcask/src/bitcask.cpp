@@ -25,6 +25,11 @@ std::string Bitcask::file_path(uint32_t file_id) {
     return dir + "/" + std::to_string(file_id) + ".data";
 }
 
+// 1 becomes my_store/1.hint
+std::string Bitcask::hint_path(uint32_t file_id) {
+    return dir + "/" + std::to_string(file_id) + ".hint";
+}
+
 // numbers of the data files that are in the folder, oldest first
 std::vector<uint32_t> Bitcask::file_ids() {
     std::vector<uint32_t> ids;
@@ -189,6 +194,19 @@ void Bitcask::del(const std::string& key) {
     keydir.erase(key);
 }
 
+// what the keydir needs to know about one key, without the value
+std::string hint_into_bytes(const std::string& key, const Location& location) {
+    std::string bytes;
+
+    append_u64(bytes, location.timestamp);
+    append_u32(bytes, key.size());
+    append_u32(bytes, location.value_size);
+    append_u64(bytes, location.value_pos);
+    bytes += key;
+
+    return bytes;
+}
+
 // copies the records that still matter into new files, then deletes the old files
 void Bitcask::merge() {
     std::vector<uint32_t> old_files = file_ids();
@@ -197,6 +215,11 @@ void Bitcask::merge() {
 
     // closes the active file, merged records go in the next one
     start_next_file();
+
+    // each merged file gets its own hint file with the same number
+    std::ofstream hint;
+    hint.exceptions(std::ios::failbit | std::ios::badbit);
+    uint32_t hint_id = 0;
 
     for (uint32_t file_id : old_files) {
         std::string file_bytes = read_file(file_id);
@@ -222,6 +245,19 @@ void Bitcask::merge() {
             auto it = keydir.find(record.key);
             if (it != keydir.end() && it->second.file_id == file_id && it->second.value_pos == value_pos) {
                 save_record(record);
+
+                // first record of a merged file, so start its hint file
+                if (hint_id != active_id) {
+                    if (hint.is_open()) {
+                        hint.close();
+                    }
+
+                    hint_id = active_id;
+                    hint.open(hint_path(hint_id), std::ios::binary);
+                }
+
+                std::string bytes = hint_into_bytes(record.key, keydir[record.key]);
+                hint.write(bytes.data(), bytes.size());
             }
 
             pos = value_pos + (record.value ? record.value->size() : 0);
@@ -237,8 +273,13 @@ void Bitcask::merge() {
     // merged files are done, normal writes go in a new one
     start_next_file();
 
+    if (hint.is_open()) {
+        hint.close();
+    }
+
     // oldest first, so a tombstone is never deleted before the value it deletes
     for (uint32_t file_id : can_delete) {
+        std::filesystem::remove(hint_path(file_id));
         std::filesystem::remove(file_path(file_id));
     }
 }

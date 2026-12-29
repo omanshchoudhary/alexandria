@@ -13,6 +13,11 @@ struct Record {
     std::optional<std::string> value;
 };
 
+void append_u32(std::string& out, uint32_t n);
+void append_u64(std::string& out, uint64_t n);
+uint32_t read_u32(const std::string& data, size_t pos);
+uint64_t read_u64(const std::string& data, size_t pos);
+
 std::string record_into_bytes(const Record& record);
 
 // why a record could not be read

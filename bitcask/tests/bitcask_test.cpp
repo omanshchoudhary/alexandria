@@ -190,13 +190,22 @@ void test_missing_files() {
     check("new writes go after the last file", fs::file_size(STORE + "/14.data") > 0 && !fs::exists(FIRST_FILE));
 }
 
-// size of all the files in the store together
+// size of all the data files in the store together
 size_t store_size() {
     size_t size = 0;
     for (const auto& entry : fs::directory_iterator(STORE)) {
-        size += entry.file_size();
+        if (entry.path().extension() == ".data") {
+            size += entry.file_size();
+        }
     }
     return size;
+}
+
+std::string read_whole_file(const fs::path& path) {
+    std::string bytes(fs::file_size(path), '\0');
+    std::ifstream file(path, std::ios::binary);
+    file.read(bytes.data(), bytes.size());
+    return bytes;
 }
 
 void test_merge() {
@@ -249,9 +258,58 @@ void test_merge_many_files() {
 
     bool under_limit = true;
     for (const auto& entry : fs::directory_iterator(STORE)) {
-        under_limit = under_limit && entry.file_size() <= 100;
+        under_limit = under_limit && (entry.path().extension() == ".hint" || entry.file_size() <= 100);
     }
     check("merge: merged files follow the size limit", under_limit);
+}
+
+void test_hint_files() {
+    fs::remove_all(STORE);
+    Bitcask db(STORE, 100);
+
+    for (int i = 0; i < 40; i++) {
+        db.put("k" + std::to_string(i % 20), "value" + std::to_string(i));
+    }
+    db.merge();
+
+    int keys = 0;
+    int hint_files = 0;
+    bool all_right = true;
+
+    for (const auto& entry : fs::directory_iterator(STORE)) {
+        if (entry.path().extension() != ".hint") {
+            continue;
+        }
+        hint_files++;
+
+        std::string hint = read_whole_file(entry.path());
+        std::string data = read_whole_file(fs::path(entry.path()).replace_extension(".data"));
+
+        // timestamp, key size, value size, value position, key
+        size_t pos = 0;
+        while (pos < hint.size()) {
+            uint32_t key_size = read_u32(hint, pos + 8);
+            uint32_t value_size = read_u32(hint, pos + 12);
+            uint64_t value_pos = read_u64(hint, pos + 16);
+            std::string key = hint.substr(pos + 24, key_size);
+
+            all_right = all_right && db.get(key) == data.substr(value_pos, value_size);
+            keys++;
+            pos += 24 + key_size;
+        }
+    }
+    check("hint: every position points at the right value", all_right);
+    check("hint: every key is in a hint file once", keys == 20);
+    check("hint: more than one merged file, more than one hint", hint_files > 1);
+
+    db.del("k0");
+    db.merge();
+
+    bool all_have_data = true;
+    for (const auto& entry : fs::directory_iterator(STORE)) {
+        all_have_data = all_have_data && fs::exists(fs::path(entry.path()).replace_extension(".data"));
+    }
+    check("hint: deleted together with its data file", all_have_data);
 }
 
 // a crash leaves the old files and a part of the merged file, or only some of the old files deleted
@@ -350,6 +408,7 @@ int main() {
     test_missing_files();
     test_merge();
     test_merge_many_files();
+    test_hint_files();
     test_merge_crash();
     test_merge_keeps_unreadable_file();
 

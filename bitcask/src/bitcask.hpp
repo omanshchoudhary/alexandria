@@ -29,6 +29,7 @@ public:
 
 private:
     std::string file_path(uint32_t file_id);
+    std::string hint_path(uint32_t file_id);
     std::vector<uint32_t> file_ids();
     void fill_keydir();
     std::string read_file(uint32_t file_id);
