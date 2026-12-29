@@ -12,6 +12,7 @@ const int KEYS = 100'000;
 const int WRITES = 1'000'000;
 const int VALUE_SIZE = 100;
 const int SEED = 42;
+const int RUNS = 5;
 
 // size of all the files with this extension together
 size_t disk_size(const std::string& dir, const std::string& extension) {
@@ -35,9 +36,8 @@ std::string make_value(int write) {
     return value;
 }
 
-int main(int, char** argv) {
-    // next to the program, so in build/
-    std::string dir = (fs::path(argv[0]).parent_path() / "bench_store").string();
+// one full run on an empty store, prints one line and returns how many values were wrong
+int run(int number, const std::string& dir) {
     fs::remove_all(dir);
 
     // pick the keys before starting the clock, the same seed gives the same keys every run
@@ -83,10 +83,23 @@ int main(int, char** argv) {
         }
     }
 
-    std::cout << "writes,keys,value_size,live_keys,write_seconds,writes_per_second,bytes_before,data_bytes_after,hint_bytes_after,merge_seconds,wrong_values\n";
-    std::cout << WRITES << "," << KEYS << "," << VALUE_SIZE << "," << live_keys << "," << write_seconds << "," << static_cast<int>(WRITES / write_seconds) << ","
+    std::cout << number << "," << WRITES << "," << KEYS << "," << VALUE_SIZE << "," << live_keys << "," << write_seconds << "," << static_cast<int>(WRITES / write_seconds) << ","
               << before << "," << data_after << "," << hints_after << "," << merge_seconds << "," << wrong << "\n";
 
     fs::remove_all(dir);
+    return wrong;
+}
+
+int main(int, char** argv) {
+    // next to the program, so in build/
+    std::string dir = (fs::path(argv[0]).parent_path() / "bench_store").string();
+
+    std::cout << "run,writes,keys,value_size,live_keys,write_seconds,writes_per_second,bytes_before,data_bytes_after,hint_bytes_after,merge_seconds,wrong_values\n";
+
+    int wrong = 0;
+    for (int i = 1; i <= RUNS; i++) {
+        wrong += run(i, dir);
+    }
+
     return wrong == 0 ? 0 : 1;
 }
