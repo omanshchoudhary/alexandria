@@ -157,6 +157,34 @@ void test_big_first_record() {
     check("empty file takes a record bigger than the limit", fs::file_size(FIRST_FILE) == 523);
 }
 
+void test_missing_files() {
+    fs::remove_all(STORE);
+
+    {
+        // limit of 1 byte, so every record gets its own file, 1.data to 12.data
+        Bitcask db(STORE, 1);
+        for (int i = 1; i <= 12; i++) {
+            db.put("A", std::to_string(i));
+        }
+    }
+
+    {
+        // opening makes 13.data
+        Bitcask db(STORE, 1);
+        check("reopen: 12.data is newer than 9.data", db.get("A") == "12");
+    }
+
+    for (int i = 1; i <= 3; i++) {
+        fs::remove(STORE + "/" + std::to_string(i) + ".data");
+    }
+
+    Bitcask db(STORE, 1);
+    check("reopen: works when the first files are gone", db.get("A") == "12");
+
+    db.put("A", "new");
+    check("new writes go after the last file", fs::file_size(STORE + "/14.data") > 0 && !fs::exists(FIRST_FILE));
+}
+
 int main() {
     test_record();
     test_put_get_del();
@@ -165,6 +193,7 @@ int main() {
     test_flipped_byte();
     test_file_rotation();
     test_big_first_record();
+    test_missing_files();
 
     fs::remove_all(STORE);
 

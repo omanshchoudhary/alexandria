@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // key points to this in keydir hashmap
 struct Location {
@@ -27,6 +28,7 @@ public:
 
 private:
     std::string file_path(uint32_t file_id);
+    std::vector<uint32_t> file_ids();
     void fill_keydir();
     void write_record(const Record& record);
 

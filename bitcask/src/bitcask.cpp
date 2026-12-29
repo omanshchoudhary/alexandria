@@ -1,6 +1,7 @@
 #include "bitcask.hpp"
 #include "record.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
@@ -24,10 +25,25 @@ std::string Bitcask::file_path(uint32_t file_id) {
     return dir + "/" + std::to_string(file_id) + ".data";
 }
 
+// numbers of the data files that are in the folder, oldest first
+std::vector<uint32_t> Bitcask::file_ids() {
+    std::vector<uint32_t> ids;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        if (entry.path().extension() == ".data") {
+            // stem is the name without .data
+            ids.push_back(std::stoul(entry.path().stem().string()));
+        }
+    }
+
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
 // goes through every record in every file, oldest first, and redoes it in the keydir
 void Bitcask::fill_keydir() {
-    while (std::filesystem::exists(file_path(active_id))) {
-        std::string path = file_path(active_id);
+    for (uint32_t file_id : file_ids()) {
+        std::string path = file_path(file_id);
 
         // read the whole file
         std::string file_bytes(std::filesystem::file_size(path), '\0');
@@ -53,7 +69,7 @@ void Bitcask::fill_keydir() {
 
             if (record.value) {
                 Location location;
-                location.file_id = active_id;
+                location.file_id = file_id;
                 location.value_size = record.value->size();
                 location.value_pos = pos;
                 location.timestamp = record.timestamp;
@@ -66,7 +82,7 @@ void Bitcask::fill_keydir() {
         }
 
         // old files are never written again, so new records go in the next one
-        active_id++;
+        active_id = file_id + 1;
     }
 }
 
