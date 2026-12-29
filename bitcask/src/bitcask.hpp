@@ -1,5 +1,7 @@
 #pragma once
 
+#include "record.hpp"
+
 #include <cstdint>
 #include <fstream>
 #include <optional>
@@ -21,8 +23,11 @@ public:
 
     void put(const std::string& key, const std::string& value);
     std::optional<std::string> get(const std::string& key);
+    void del(const std::string& key);
 
 private:
+    void write_record(const Record& record);
+
     // path of the folder with the data files
     std::string dir;
 

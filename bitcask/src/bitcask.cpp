@@ -16,6 +16,15 @@ Bitcask::Bitcask(const std::string& dir) : dir(dir) {
     active.open(dir + "/" + std::to_string(active_id) + ".data", std::ios::binary | std::ios::app);
 }
 
+// adds the record to the end of the active file
+void Bitcask::write_record(const Record& record) {
+    std::string bytes = record_into_bytes(record);
+    active.write(bytes.data(), bytes.size());
+
+    // without this get can't see the new value yet
+    active.flush();
+}
+
 void Bitcask::put(const std::string& key, const std::string& value) {
     // create a record object
     Record record;
@@ -23,12 +32,7 @@ void Bitcask::put(const std::string& key, const std::string& value) {
     record.value = value;
     record.timestamp = std::chrono::system_clock::now().time_since_epoch().count();
 
-    // write the record to the active file
-    std::string bytes = record_into_bytes(record);
-    active.write(bytes.data(), bytes.size());
-
-    // without this get can't see the new value yet
-    active.flush();
+    write_record(record);
 
     // update the keydir
     Location location;
@@ -62,4 +66,20 @@ std::optional<std::string> Bitcask::get(const std::string& key) {
     file.read(value.data(), value.size());
 
     return value;
+}
+
+void Bitcask::del(const std::string& key) {
+    // nothing to delete
+    if (!keydir.contains(key)) {
+        return;
+    }
+
+    // no value in the record means it is saved as a tombstone
+    Record record;
+    record.key = key;
+    record.timestamp = std::chrono::system_clock::now().time_since_epoch().count();
+
+    write_record(record);
+
+    keydir.erase(key);
 }
