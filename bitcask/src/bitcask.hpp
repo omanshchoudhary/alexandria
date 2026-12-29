@@ -18,8 +18,8 @@ struct Location {
 
 class Bitcask {
 public:
-    // each store is one folder (dir)
-    explicit Bitcask(const std::string& dir);
+    // each store is one folder (dir), a file is closed when it reaches max_file_size (64 MB)
+    explicit Bitcask(const std::string& dir, size_t max_file_size = 64 * 1024 * 1024);
 
     void put(const std::string& key, const std::string& value);
     std::optional<std::string> get(const std::string& key);
@@ -32,6 +32,9 @@ private:
 
     // path of the folder with the data files
     std::string dir;
+
+    // in bytes
+    size_t max_file_size;
 
     // key -> where its value is on disk
     std::unordered_map<std::string, Location> keydir;

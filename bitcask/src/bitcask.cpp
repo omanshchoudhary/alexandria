@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 
-Bitcask::Bitcask(const std::string& dir) : dir(dir) {
+Bitcask::Bitcask(const std::string& dir, size_t max_file_size) : dir(dir), max_file_size(max_file_size) {
     // makes the folder if it is not there, a path without / at the start
     // is made inside the folder you run the program from
     std::filesystem::create_directories(dir);
@@ -73,6 +73,16 @@ void Bitcask::fill_keydir() {
 // adds the record to the end of the active file
 void Bitcask::write_record(const Record& record) {
     std::string bytes = record_into_bytes(record);
+    size_t file_size = active.tellp();
+
+    // no space left for this record, so close this file and start the next one
+    // an empty file takes any record, even one bigger than the limit
+    if (file_size > 0 && file_size + bytes.size() > max_file_size) {
+        active.close();
+        active_id++;
+        active.open(file_path(active_id), std::ios::binary | std::ios::app);
+    }
+
     active.write(bytes.data(), bytes.size());
 
     // without this get can't see the new value yet
