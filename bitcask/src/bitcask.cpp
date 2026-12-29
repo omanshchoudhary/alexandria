@@ -3,17 +3,71 @@
 
 #include <chrono>
 #include <filesystem>
+#include <stdexcept>
 
 Bitcask::Bitcask(const std::string& dir) : dir(dir) {
     // makes the folder if it is not there, a path without / at the start
     // is made inside the folder you run the program from
     std::filesystem::create_directories(dir);
 
+    fill_keydir();
+
     // throw an error if opening or writing fails, by default it stays quiet
     active.exceptions(std::ios::failbit | std::ios::badbit);
 
     // opens the active file, app means every write goes to the end
-    active.open(dir + "/" + std::to_string(active_id) + ".data", std::ios::binary | std::ios::app);
+    active.open(file_path(active_id), std::ios::binary | std::ios::app);
+}
+
+// 1 becomes my_store/1.data
+std::string Bitcask::file_path(uint32_t file_id) {
+    return dir + "/" + std::to_string(file_id) + ".data";
+}
+
+// goes through every record in every file, oldest first, and redoes it in the keydir
+void Bitcask::fill_keydir() {
+    while (std::filesystem::exists(file_path(active_id))) {
+        std::string path = file_path(active_id);
+
+        // read the whole file
+        std::string file_bytes(std::filesystem::file_size(path), '\0');
+        std::ifstream file(path, std::ios::binary);
+        file.read(file_bytes.data(), file_bytes.size());
+
+        size_t pos = 0;
+
+        while (pos < file_bytes.size()) {
+            auto result = bytes_into_record(file_bytes, pos);
+
+            if (!result && result.error() == ReadError::Corrupt) {
+                throw std::runtime_error(path + " has a damaged record");
+            }
+
+            // a crash cut the last record short, so ignore it
+            if (!result) {
+                break;
+            }
+
+            Record record = *result;
+            pos += HEADER_SIZE + record.key.size();
+
+            if (record.value) {
+                Location location;
+                location.file_id = active_id;
+                location.value_size = record.value->size();
+                location.value_pos = pos;
+                location.timestamp = record.timestamp;
+
+                keydir[record.key] = location;
+                pos += record.value->size();
+            } else {
+                keydir.erase(record.key);
+            }
+        }
+
+        // old files are never written again, so new records go in the next one
+        active_id++;
+    }
 }
 
 // adds the record to the end of the active file
@@ -59,7 +113,7 @@ std::optional<std::string> Bitcask::get(const std::string& key) {
     std::ifstream file;
     file.exceptions(std::ios::failbit | std::ios::badbit);
 
-    file.open(dir + "/" + std::to_string(location.file_id) + ".data", std::ios::binary);
+    file.open(file_path(location.file_id), std::ios::binary);
     file.seekg(location.value_pos);
 
     std::string value(location.value_size, '\0');

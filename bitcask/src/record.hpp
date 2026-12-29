@@ -4,6 +4,9 @@
 #include <optional>
 #include <string>
 
+// crc, timestamp, key size and value size
+const size_t HEADER_SIZE = 20;
+
 struct Record {
     uint64_t timestamp;
     std::string key;

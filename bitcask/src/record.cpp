@@ -3,9 +3,6 @@
 // value size that means the key is deleted
 const uint32_t TOMBSTONE = 0xFFFFFFFF;
 
-// crc, timestamp, key size and value size
-const size_t HEADER_SIZE = 20;
-
 // convert the 32 bit number into 4 bytes and append to the string
 void append_u32(std::string& out, uint32_t n) {
     for (int i = 0; i < 4; i++) {

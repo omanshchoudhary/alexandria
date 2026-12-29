@@ -26,6 +26,8 @@ public:
     void del(const std::string& key);
 
 private:
+    std::string file_path(uint32_t file_id);
+    void fill_keydir();
     void write_record(const Record& record);
 
     // path of the folder with the data files
