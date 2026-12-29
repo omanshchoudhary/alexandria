@@ -92,11 +92,16 @@ void test_last_record_cut() {
         Bitcask db(STORE);
         check("cut last record is ignored", !db.get("B"));
         check("everything before it loads", db.get("A") == "1");
+        check("half record is removed from the file", fs::file_size(FIRST_FILE) == HEADER_SIZE + 2);
         db.put("C", "after the crash");
     }
 
     Bitcask db(STORE);
     check("writes after the crash are kept", db.get("A") == "1" && db.get("C") == "after the crash");
+
+    db.merge();
+    check("merge can delete the file after a crash", !fs::exists(FIRST_FILE));
+    check("merge after a crash keeps the values", db.get("A") == "1" && db.get("C") == "after the crash");
 }
 
 void test_flipped_byte() {
@@ -316,6 +321,11 @@ void test_merge_keeps_unreadable_file() {
         Bitcask db(STORE);
         db.put("A", "1");
         db.put("B", "2");
+    }
+
+    {
+        // opening makes 2.data, so 1.data is not the last file anymore
+        Bitcask db(STORE);
     }
 
     // last byte of A's key size, the record now looks longer than the file

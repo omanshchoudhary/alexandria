@@ -56,7 +56,9 @@ std::string Bitcask::read_file(uint32_t file_id) {
 
 // goes through every record in every file, oldest first, and redoes it in the keydir
 void Bitcask::fill_keydir() {
-    for (uint32_t file_id : file_ids()) {
+    std::vector<uint32_t> ids = file_ids();
+
+    for (uint32_t file_id : ids) {
         std::string file_bytes = read_file(file_id);
         size_t pos = 0;
 
@@ -69,6 +71,11 @@ void Bitcask::fill_keydir() {
 
             // a crash cut the last record short, so ignore it
             if (!result) {
+                // the last file is the one that was being written, remove the half record from it
+                if (file_id == ids.back()) {
+                    std::filesystem::resize_file(file_path(file_id), pos);
+                }
+
                 break;
             }
 
