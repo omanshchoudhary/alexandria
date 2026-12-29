@@ -3,6 +3,9 @@
 // value size that means the key is deleted
 const uint32_t TOMBSTONE = 0xFFFFFFFF;
 
+// crc, timestamp, key size and value size
+const size_t HEADER_SIZE = 20;
+
 // convert the 32 bit number into 4 bytes and append to the string
 void append_u32(std::string& out, uint32_t n) {
     for (int i = 0; i < 4; i++) {
@@ -78,4 +81,46 @@ std::string record_into_bytes(const Record& record) {
     out += body;
 
     return out;
+}
+
+std::expected<Record, ReadError> bytes_into_record(const std::string& file_bytes, size_t pos) {
+    // pos is the start of the record, so subtract it from the file size to get
+    // the remaining bytes, which may include other records as well
+    size_t bytes_left = file_bytes.size() - pos;
+
+    // not even a full header left, so the record is cut short
+    if (bytes_left < HEADER_SIZE) {
+        return std::unexpected(ReadError::CutShort);
+    }
+
+    uint32_t crc = read_u32(file_bytes, pos);
+    uint64_t timestamp = read_u64(file_bytes, pos + 4);
+    uint32_t key_size = read_u32(file_bytes, pos + 12);
+    uint32_t value_size = read_u32(file_bytes, pos + 16);
+
+    // a tombstone has no value bytes after the key
+    bool deleted = value_size == TOMBSTONE;
+
+    // header + key + value
+    size_t total_size = HEADER_SIZE + key_size + (deleted ? 0 : value_size);
+
+    // header was there but not enough for the key and value
+    if (bytes_left < total_size) {
+        return std::unexpected(ReadError::CutShort);
+    }
+
+    // crc covers everything after itself, if it doesn't match, the record is corrupt
+    if (crc32(file_bytes.substr(pos + 4, total_size - 4)) != crc) {
+        return std::unexpected(ReadError::Corrupt);
+    }
+
+    Record record;
+    record.timestamp = timestamp;
+    record.key = file_bytes.substr(pos + HEADER_SIZE, key_size);
+
+    if (!deleted) {
+        record.value = file_bytes.substr(pos + HEADER_SIZE + key_size, value_size);
+    }
+
+    return record;
 }
