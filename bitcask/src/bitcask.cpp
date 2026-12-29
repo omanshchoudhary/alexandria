@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <stdexcept>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 // timestamp 8 + key size 4 + value size 4 + value position 8 bytes
 const size_t HINT_HEADER_SIZE = 24;
 
@@ -243,6 +246,21 @@ std::string hint_into_bytes(const std::string& key, const Location& location) {
     return bytes;
 }
 
+// waits until a file or folder is really on the disk, not only in the page cache
+void sync_to_disk(const std::string& path) {
+    int file = open(path.c_str(), O_RDONLY);
+    if (file == -1) {
+        throw std::runtime_error("could not open " + path);
+    }
+
+    int result = fsync(file);
+    close(file);
+
+    if (result == -1) {
+        throw std::runtime_error("could not sync " + path);
+    }
+}
+
 // copies the records that still matter into new files, then deletes the old files
 void Bitcask::merge() {
     std::vector<uint32_t> old_files = file_ids();
@@ -251,6 +269,7 @@ void Bitcask::merge() {
 
     // closes the active file, merged records go in the next one
     start_next_file();
+    uint32_t first_merged = active_id;
 
     // each merged file gets its own hint file with the same number
     std::ofstream hint;
@@ -313,9 +332,25 @@ void Bitcask::merge() {
         hint.close();
     }
 
+    // after the deletes these are the only copy, so they must survive a power cut
+    for (uint32_t file_id = first_merged; file_id < active_id; file_id++) {
+        sync_to_disk(file_path(file_id));
+
+        // no hint if there was nothing to merge
+        if (std::filesystem::exists(hint_path(file_id))) {
+            sync_to_disk(hint_path(file_id));
+        }
+    }
+
+    // the folder has the names of the new files
+    sync_to_disk(dir);
+
     // oldest first, so a tombstone is never deleted before the value it deletes
     for (uint32_t file_id : can_delete) {
         std::filesystem::remove(hint_path(file_id));
         std::filesystem::remove(file_path(file_id));
+
+        // the disk has to delete them in this order too
+        sync_to_disk(dir);
     }
 }
